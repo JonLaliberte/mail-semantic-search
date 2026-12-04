@@ -107,6 +107,7 @@ def _fetch_failure_reason(exc: BaseException) -> str:
             return "no route to host (blocked by macOS Local Network permission or a firewall?)"
         if isinstance(current, OSError) and current.errno in {errno.EPERM, errno.EACCES}:
             return "connection not permitted (blocked by a firewall such as Little Snitch?)"
+    for current in chain:
         if isinstance(current, (httpx.ConnectError, ConnectionError)):
             return "connection refused or blocked"
     for current in chain:
@@ -280,7 +281,7 @@ def create_server(endpoint: str, token_file: Path, ca_file: Path, output_dir: Pa
             return {"status": "failed", "message": "Pass message_id or file_path"}
         try:
             token = token_file.read_text().strip()
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             print(f"stage_email_attachments: cannot read token file: {type(exc).__name__}", file=sys.stderr)
             raise ToolError("Could not fetch attachments from mail search: token file unreadable.") from None
         if not token:
