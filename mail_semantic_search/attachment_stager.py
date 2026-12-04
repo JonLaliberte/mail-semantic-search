@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import base64
 from contextlib import ExitStack, contextmanager
+import errno
 from functools import partial
 import hashlib
 import os
@@ -14,6 +15,7 @@ import re
 import secrets
 import ssl
 import stat
+import sys
 from urllib.parse import urlsplit
 
 import httpx
@@ -72,6 +74,45 @@ def _http_client(tls: ssl.SSLContext, *, headers=None, **kwargs):
         headers=headers, transport=_BoundedTransport(verify=tls),
         follow_redirects=False, **kwargs,
     )
+
+
+def _chain(exc: BaseException):
+    """Yield exc, its causes and contexts, and members of exception groups."""
+    seen, pending = set(), [exc]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        pending.extend(getattr(current, "exceptions", ()))
+        pending.extend((current.__cause__, current.__context__))
+
+
+def _fetch_failure_reason(exc: BaseException) -> str:
+    """Name the cause of a failed fetch without quoting upstream text."""
+    chain = list(_chain(exc))
+    for current in chain:
+        if isinstance(current, httpx.HTTPStatusError):
+            return f"HTTP {current.response.status_code}"
+    for current in chain:
+        if isinstance(current, ssl.SSLError):
+            return "TLS error"
+        if isinstance(current, ValueError) and "transfer limit" in str(current):
+            return "response too large"
+        if isinstance(current, httpx.TimeoutException):
+            return "timed out"
+    for current in chain:
+        if isinstance(current, OSError) and current.errno == errno.EHOSTUNREACH:
+            return "no route to host (blocked by macOS Local Network permission or a firewall?)"
+        if isinstance(current, OSError) and current.errno in {errno.EPERM, errno.EACCES}:
+            return "connection not permitted (blocked by a firewall such as Little Snitch?)"
+        if isinstance(current, (httpx.ConnectError, ConnectionError)):
+            return "connection refused or blocked"
+    for current in chain:
+        if isinstance(current, ToolError):
+            return "mail search returned an error"
+    return type(exc).__name__
 
 
 def _save(directory: int, entry: dict) -> str:
@@ -239,8 +280,12 @@ def create_server(endpoint: str, token_file: Path, ca_file: Path, output_dir: Pa
             return {"status": "failed", "message": "Pass message_id or file_path"}
         try:
             token = token_file.read_text().strip()
-            if not token:
-                raise ValueError("Empty token file")
+        except OSError as exc:
+            print(f"stage_email_attachments: cannot read token file: {type(exc).__name__}", file=sys.stderr)
+            raise ToolError("Could not fetch attachments from mail search: token file unreadable.") from None
+        if not token:
+            raise ToolError("Could not fetch attachments from mail search: token file is empty.")
+        try:
             transport = StreamableHttpTransport(
                 endpoint, auth=token, httpx_client_factory=partial(_http_client, tls),
             )
@@ -254,9 +299,14 @@ def create_server(endpoint: str, token_file: Path, ca_file: Path, output_dir: Pa
             result = reply.structured_content
             if not isinstance(result, dict):
                 raise ValueError("Missing structured content")
-        except Exception:
-            # The upstream response and HTTP errors may contain private data.
-            raise ToolError("Could not fetch attachments from mail search.") from None
+        except Exception as exc:
+            # Log the cause for the client's MCP log; the token is never in these
+            # messages. The tool result gets only a fixed reason, since upstream
+            # text may contain private data.
+            for current in _chain(exc):
+                print(f"stage_email_attachments: {type(current).__name__}: {current}", file=sys.stderr)
+            reason = _fetch_failure_reason(exc)
+            raise ToolError(f"Could not fetch attachments from mail search: {reason}.") from None
 
         return await asyncio.to_thread(_stage_result, root, result, file_path, include_eml)
 

@@ -275,3 +275,25 @@ def test_stager_http_client_does_not_follow_redirects():
 
     asyncio.run(run())
     assert received == ["https://example.test/mcp"]
+
+
+def test_fetch_failure_names_a_safe_reason_and_logs_the_cause(stager, monkeypatch, capsys):
+    client, *_ = stager
+
+    async def refuse(self, name, arguments):
+        try:
+            raise ConnectionRefusedError(61, "Connection refused")
+        except OSError as exc:
+            raise httpx.ConnectError("All connection attempts failed") from exc
+
+    monkeypatch.setattr(attachment_stager.Client, "call_tool", refuse)
+
+    async def run():
+        async with client:
+            with pytest.raises(ToolError, match="connection refused or blocked"):
+                await client.call_tool("stage_email_attachments", {"file_path": "/indexed/message.eml"})
+
+    asyncio.run(run())
+    err = capsys.readouterr().err
+    assert "ConnectError" in err and "ConnectionRefusedError" in err
+    assert "synthetic-test-token" not in err
