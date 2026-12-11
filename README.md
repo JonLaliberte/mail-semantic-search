@@ -82,6 +82,8 @@ Now you can ask things like *"What did the contractor say about the permit timel
 
 If your mail is on an external drive, see [MCP server](docs/mcp.md) for the macOS Full Disk Access workaround.
 
+If an MCP client such as Claude Desktop launches the [local attachment stager](docs/mcp.md#stage-attachments-on-the-client) on macOS 15 or later, build the stager's environment on a standalone Python, not a framework build such as Homebrew's `Python.app`. macOS Local Network privacy can block a framework-build Python from reaching a search server on your local network, and the stager then reports "No route to host". Granting the client Local Network access may not help, because macOS can treat `Python.app` as a separate app. `uv venv --python-preference only-managed` creates an environment on a standalone Python.
+
 ## Keep it up to date
 
 Run `index --incremental` on a schedule (hourly works well) so new mail becomes searchable. [Scheduling](docs/scheduling.md) has ready-to-use launchd, cron and Keyboard Maestro setups.

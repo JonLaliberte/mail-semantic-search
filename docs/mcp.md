@@ -58,6 +58,15 @@ When the search index runs on another machine, launch `mail-semantic-search-stag
 
 Use a private token file and an output directory visible to your client's file tools. The launch command works with Claude Desktop, Claude Code and other stdio clients. For a standalone setup, install FastMCP 3.3.1 or later in a Python environment and run `attachment_stager.py` with that Python and the same arguments.
 
+On macOS 15 or later, build the stager's environment on a standalone (non-framework) Python. When a client app launches the stager, macOS Local Network privacy can block a framework-build Python, such as Homebrew's `Python.app`, from reaching a server on the local network. The stager then reports "no route to host". Granting the client Local Network access may not help, because macOS can treat `Python.app` as a separate app. uv's managed Python builds are standalone:
+
+```bash
+uv venv --python-preference only-managed /path/to/stager-venv
+uv pip install --python /path/to/stager-venv/bin/python "fastmcp>=3.3.1"
+```
+
+In the client config, set `command` to `/path/to/stager-venv/bin/python` and put `/path/to/attachment_stager.py` first in `args`, before the other arguments. To use the `mail-semantic-search-stager` entry point instead, install the package into that environment (`uv pip install --python /path/to/stager-venv/bin/python /path/to/mail-semantic-search`).
+
 Use a real directory path with no symbolic-link components. The stager creates missing directories with mode 0700 and requires the output root and staging subdirectories to be owned by the local user and writable only by that user. The HTTPS client rejects redirects and limits each uncompressed MCP response to 40 MiB, including base64 and protocol overhead.
 
 The stager exposes `stage_email_attachments` and `clear_staged_emails`. Stage by Message-ID or exact indexed path, optionally with attachment IDs or filenames. Use `include_eml=false` for attachments only. All files remain subject to the remote caps. Each email stages into a stable twelve-character directory, which you can pass as `short_hash` to remove that email's staged copies. Omitting the hash clears staged email directories under the configured output root.
